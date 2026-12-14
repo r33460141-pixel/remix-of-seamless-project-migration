@@ -1,11 +1,11 @@
 {
-  "version": 1,
   "asset_id": "d316959d-d126-4cc1-8028-74b26a215c10",
-  "project_id": "fb9541b1-9a1d-49d9-8566-93a3459a0afe",
-  "url": "/__l5e/assets-v1/d316959d-d126-4cc1-8028-74b26a215c10/supplied-clark.glb",
-  "r2_key": "a/v1/fb9541b1-9a1d-49d9-8566-93a3459a0afe/d316959d-d126-4cc1-8028-74b26a215c10/supplied-clark.glb",
-  "original_filename": "supplied-clark.glb",
-  "size": 428048,
   "content_type": "model/gltf-binary",
-  "created_at": "2026-12-14T05:51:21Z"
+  "created_at": "2026-12-14T05:51:21Z",
+  "original_filename": "supplied-clark.glb",
+  "project_id": "33a95dec-f422-4c11-b476-09c649685c8e",
+  "r2_key": "a/v1/33a95dec-f422-4c11-b476-09c649685c8e/d316959d-d126-4cc1-8028-74b26a215c10/supplied-clark.glb",
+  "size": 428048,
+  "url": "/__l5e/assets-v1/d316959d-d126-4cc1-8028-74b26a215c10/supplied-clark.glb",
+  "version": 1
 }

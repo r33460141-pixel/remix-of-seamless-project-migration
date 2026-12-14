@@ -1,12 +1,12 @@
-# Seamless Project Migration (76)
+# Remix of Remix of Seamless Project Migration
 
-make me a simple landing page for seamless project migration
+/skill:migrate-external-project Source: code archive. Migrate the attached project into Lovable.
 
 This project was built with [Lovable](https://lovable.dev).
 
 ## Build with Lovable
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/fb9541b1-9a1d-49d9-8566-93a3459a0afe).
+Continue developing this project in the [Lovable editor](https://lovable.dev/projects/2eb30705-e391-45c1-aebf-0deba5ad0ced).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
 - **Stay in sync**: every change made in Lovable is committed straight to this repository.

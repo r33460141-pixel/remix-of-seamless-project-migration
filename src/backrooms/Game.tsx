@@ -1,0 +1,456 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Button } from "@/components/ui/button";
+import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } from "lucide-react";
+import { BackroomsCanvas, type Live } from "./Scene";
+import {
+  getLevel, applyClaim, applySnapshot, claim, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
+  makeNoise, reload, objectiveCount, phaseAt, rungCount, shoot, snapshot, stepSession,
+  stunMonster, hitMonster, applyPlayerShot, playerIsStunned, type GameEvent,
+} from "./rules";
+import {
+  BackroomsRoom, makeRoomCode, normalizeRoomCode, OFFLINE_VIEW, ROOM_CODE_LENGTH,
+  type NetworkView,
+} from "./network";
+import { audioLevel, gameSound, unlockAudio } from "./sound";
+import { isTypingTarget } from "./input";
+import { InventoryHud } from "./Inventory";
+import { INITIAL_HOTBAR, INVENTORY_KEY, INTERACT_KEY, cycleSlot, hotbarIndex, swapSlots } from "./inventory";
+import { countdownSeconds, DEFAULT_TIME_LIMIT, validTimeLimitMinutes } from "./timer";
+import { loadBoard, saveEntry, parsePrediction, estimationDelta, type Entry } from "@/game/leaderboard";
+import { AccuracyBoard, PredictionInput } from "@/game/Estimation";
+import { formatTime } from "@/game/rules";
+
+const PHASE_NAMES = ["Sound tracking", "Scent tracking", "Heightened aggression", "Full pursuit", "Final hunt"];
+const inputClass = "min-w-0 border border-panel-edge bg-hud px-3 py-2 font-mono text-xl text-foreground outline-none placeholder:text-muted-foreground focus:border-primary";
+const worldSignature = (s: ReturnType<typeof createSession>) => JSON.stringify([s.collected, s.opened, s.repaired, s.kills, s.complete, s.failed]);
+
+export function BackroomsGame() {
+  const seed = useRef(Math.floor(Math.random() * 1000000));
+  const [initialLive] = useState<Live>(() => ({ session: createSession(0, seed.current), controls: { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false }, pitch: 0, paused: true, use: false, touchX: 0, touchY: 0, unarmed: true }));
+  const live = useRef(initialLive);
+  const root = useRef<HTMLDivElement>(null), keys = useRef(new Set<string>());
+  const roomRef = useRef<BackroomsRoom | null>(null), screenRef = useRef("brief"), playerNameRef = useRef("Explorer");
+  const scareTimer = useRef<ReturnType<typeof setTimeout> | null>(null), claimTick = useRef(0), lastWorld = useRef("");
+  const [revision, bump] = useState(0), [screen, setScreen] = useState<"brief" | "playing" | "paused" | "dead" | "escaped" | "finished">("brief");
+  const [snapshotState, setSnapshotState] = useState({ elapsed: 0, phase: 1, timeLimit: DEFAULT_TIME_LIMIT }), [message, setMessage] = useState("");
+  const [timeLimitInput, setTimeLimitInput] = useState("5");
+  const [prediction, setPrediction] = useState("");
+  const predictionRef = useRef(prediction); predictionRef.current = prediction;
+  const run = useRef<{ estimateMs: number; startedElapsed: number } | null>(null);
+  const resultRef = useRef<Entry | null>(null);
+  const [result, setResult] = useState<Entry | null>(null), [board, setBoard] = useState<Entry[] | null>(null), [saved, setSaved] = useState(false);
+  const predictedMs = parsePrediction(prediction);
+  const validTimeLimit = validTimeLimitMinutes(Number(timeLimitInput));
+  const [netView, setNetView] = useState<NetworkView>({ ...OFFLINE_VIEW });
+  const netViewRef = useRef(netView); netViewRef.current = netView; screenRef.current = screen;
+  const [playerName, setPlayerName] = useState("Explorer"), [joinCode, setJoinCode] = useState("");
+  playerNameRef.current = playerName;
+  const [scare, setScare] = useState(false), [copied, setCopied] = useState(false);
+  const [playerStunned, setPlayerStunned] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const inventoryRef = useRef(false); inventoryRef.current = inventoryOpen;
+  const [slots, setSlots] = useState(() => [...INITIAL_HOTBAR, ...Array<null>(27).fill(null)]);
+  const slotsRef = useRef(slots); slotsRef.current = slots;
+  const [selected, setSelected] = useState(0);
+  const selectedRef = useRef(0);
+  const selectSlot = (index: number) => {
+    selectedRef.current = index; setSelected(index);
+    live.current.unarmed = slotsRef.current[index] !== "gun"; live.current.aiming = false;
+  };
+  const moveSlot = (from: number, to: number) => {
+    const next = swapSlots(slotsRef.current, from, to); slotsRef.current = next; setSlots(next); selectSlot(selectedRef.current);
+  };
+  const fullscreenTransition = useRef(0);
+  const s = live.current.session, level = getLevel(s.index);
+  const networked = netView.status === "host" || netView.status === "guest";
+  const isHost = netView.status === "host";
+  const isNetworked = () => netViewRef.current.status === "host" || netViewRef.current.status === "guest";
+
+  const release = () => {
+    live.current.paused = !isNetworked(); keys.current.clear();
+    live.current.controls.forward = live.current.controls.strafe = 0;
+    live.current.controls.sprint = live.current.controls.jump = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  };
+  const requestLock = () => {
+    if (!matchMedia("(pointer: fine)").matches) return;
+    const canvas = root.current?.querySelector("canvas");
+    if (!canvas || document.pointerLockElement === canvas) return;
+    try { const result = canvas.requestPointerLock(); if (result) void result.catch(() => setMessage("Click the scene to capture the mouse")); } catch { setMessage("Click the scene to capture the mouse"); }
+  };
+  const toggleFullscreen = async () => {
+    const resume = screenRef.current === "playing";
+    fullscreenTransition.current = Date.now() + 1500;
+    try { if (document.fullscreenElement) await document.exitFullscreen(); else await root.current?.requestFullscreen(); } catch { setMessage("Fullscreen is unavailable in this browser"); }
+    if (resume) { live.current.paused = false; setScreen("playing"); screenRef.current = "playing"; requestLock(); }
+  };
+  const start = () => {
+    if (netViewRef.current.status === "guest" && !netViewRef.current.hostFound) return;
+    if (screenRef.current === "brief") {
+      const estimateMs = parsePrediction(predictionRef.current);
+      if (estimateMs === null) return;
+      run.current = { estimateMs, startedElapsed: live.current.session.elapsed };
+    }
+    setInventoryOpen(false); inventoryRef.current = false;
+    live.current.paused = false; setScreen("playing"); screenRef.current = "playing";
+    unlockAudio(); requestLock();
+  };
+  const resetSession = (index: number, nextSeed: number, host: boolean, automatic = false) => {
+    if (!automatic) release();
+    keys.current.clear(); setScare(false); setPlayerStunned(false); selectSlot(0); setInventoryOpen(false); inventoryRef.current = false; live.current.aiming = false;
+    run.current = null; resultRef.current = null; setResult(null); setSaved(false); setBoard(null); setPrediction(""); predictionRef.current = "";
+    const next = createSession(index, nextSeed, live.current.session.timeLimit); next.host = host;
+    if (host) setTimeLimitInput(String(next.timeLimit / 60));
+    next.me.id = roomRef.current?.id ?? "local"; next.me.name = host && !roomRef.current ? "You" : playerNameRef.current;
+    live.current.session = next; live.current.controls.yaw = index === 0 ? 0 : Math.PI; live.current.pitch = 0; live.current.paused = true;
+    lastWorld.current = worldSignature(next);
+    setSnapshotState({ elapsed: 0, phase: 1, timeLimit: next.timeLimit }); setMessage(""); bump((n) => n + 1);
+    setScreen("brief"); screenRef.current = "brief";
+    if (automatic) gameSound("vent");
+  };
+  const loadLevel = (index: number, automatic = false) => {
+    const nextSeed = Math.floor(Math.random() * 1000000), host = netViewRef.current.status === "host";
+    if (host) roomRef.current?.sendLevel(index, nextSeed);
+    resetSession(index, nextSeed, host || !isNetworked(), automatic);
+  };
+  const leaveRoom = () => {
+    roomRef.current?.leave(); netViewRef.current = { ...OFFLINE_VIEW }; setNetView({ ...OFFLINE_VIEW });
+    resetSession(live.current.session.index, Math.floor(Math.random() * 1000000), true);
+  };
+  const use = () => {
+    const current = live.current.session, text = interact(current);
+    if (text) {
+      gameSound(text.includes("ladder") || text.includes("vent") ? "vent" : current.hide ? "search" : "pickup");
+      setMessage(text); if (!current.host) roomRef.current?.sendClaim(claim(current)); bump((n) => n + 1);
+    }
+  };
+  const end = () => {
+    const current = live.current.session;
+    if (!current.dead && !current.complete && !current.failed) return;
+    if (current.complete && !current.dead && !current.failed && run.current && !resultRef.current) {
+      const entry = { name: playerNameRef.current.trim() || "Explorer", estimateMs: run.current.estimateMs, timeMs: Math.max(0, current.elapsed - run.current.startedElapsed) * 1000, at: Date.now() };
+      resultRef.current = entry; setResult(entry);
+    }
+    if (isNetworked()) {
+      keys.current.clear(); live.current.controls.forward = live.current.controls.strafe = 0; live.current.paused = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else release();
+    if (current.dead) {
+      setScare(true); gameSound("scare");
+      if (scareTimer.current) clearTimeout(scareTimer.current);
+      scareTimer.current = setTimeout(() => setScare(false), 2200);
+    }
+    if (current.complete && !current.host) roomRef.current?.sendClaim(claim(current));
+    setInventoryOpen(false); inventoryRef.current = false;
+    const next = completionScreen(current);
+    setScreen(next); screenRef.current = next; bump((n) => n + 1);
+  };
+  const endRef = useRef(end); endRef.current = end;
+
+  const handleEvent = (event: GameEvent, broadcast: boolean) => {
+    const current = live.current.session, room = roomRef.current;
+    if (broadcast) room?.sendEffect(event);
+    if (event.type === "noise") { gameSound("noise"); setMessage("Something scrapes beyond the walls"); }
+    if (event.type === "scare") {
+      if (current.dead) return;
+      gameSound("scare"); setMessage("A shape vanishes at the corner");
+    }
+    if (event.type === "spawn") { gameSound("spawn"); setMessage("The lights have let something in"); }
+    if (event.type === "found" && event.id === current.me.id) setMessage("It found you. Watch it look down…");
+    if (event.type === "missed" && event.id === current.me.id) setMessage("It passed your desk. Stay crouched");
+    if (event.type === "kill") {
+      const who = current.me.id === event.id ? "You were" : `${current.others.find((p) => p.id === event.id)?.name ?? "Someone"} was`;
+      setMessage(`${who} taken`); gameSound("scare");
+    }
+  };
+
+  const fire = () => {
+    const current = live.current.session;
+    if (live.current.paused || inventoryRef.current || screenRef.current !== "playing" || playerIsStunned(current)) return;
+    const held = slotsRef.current[selectedRef.current];
+    if (held && held !== "gun" && held !== "fists") return;
+    if (!current.inv.gun || live.current.unarmed) { live.current.punch = (live.current.punch ?? 0) + 1; gameSound("search"); return; }
+    const result = shoot(current, live.current.controls.yaw, live.current.pitch);
+    if (!result.fired) { gameSound("empty"); setMessage(current.hide ? "You cannot fire while hidden" : current.inv.gun ? current.inv.ammo ? "Reload your pistol" : "No rounds left" : "Find a pistol on a desk"); return; }
+    live.current.shot = (live.current.shot ?? 0) + 1;
+    gameSound("shot"); makeNoise(current, current.body.x, current.body.z, 24);
+    if (result.playerId) {
+      roomRef.current?.sendPlayerShot(result.playerId);
+      setMessage("Hit. The player is stunned for 5 seconds");
+    } else if (result.hit) {
+      if (current.host) hitMonster(current); else roomRef.current?.sendAction({ kind: "hit" });
+      setMessage("Hit. The character is stunned");
+    } else setMessage(`Shot fired · ${current.inv.loaded} rounds left`);
+    bump((n) => n + 1);
+  };
+  const reloadGun = () => {
+    if (screenRef.current !== "playing" || live.current.paused || inventoryRef.current || live.current.unarmed) return;
+    if (reload(live.current.session)) { gameSound("search"); setMessage("Reloading…"); bump(n => n + 1); }
+  };
+  const inspectHands = () => { live.current.inspect = (live.current.inspect ?? 0) + 1; };
+  const toggleInventory = () => {
+    if (screenRef.current !== "playing") return;
+    const next = !inventoryRef.current; inventoryRef.current = next; setInventoryOpen(next);
+    keys.current.clear(); live.current.controls.forward = live.current.controls.strafe = 0;
+    if (next) { if (document.pointerLockElement) document.exitPointerLock(); } else requestLock();
+  };
+  const syncControls = () => {
+    const c = live.current.controls, k = keys.current, typing = inventoryRef.current || isTypingTarget(document.activeElement) || screenRef.current !== "playing";
+    c.forward = typing ? 0 : Number(k.has("KeyW") || k.has("ArrowUp")) - Number(k.has("KeyS") || k.has("ArrowDown")) + live.current.touchY;
+    c.strafe = typing ? 0 : Number(k.has("KeyD") || k.has("ArrowRight")) - Number(k.has("KeyA") || k.has("ArrowLeft")) + live.current.touchX;
+    c.sprint = !typing && (k.has("ShiftLeft") || k.has("ShiftRight")); c.jump = !typing && k.has("Space"); c.crouch = !typing && k.has("KeyC");
+  };
+  const hostRoom = async () => {
+    const room = roomRef.current; if (!room) return;
+    const current = live.current.session, code = makeRoomCode();
+    await room.host(code, playerName, current.index, current.seed);
+    current.host = true; current.me.id = room.id; current.me.name = playerNameRef.current;
+    start();
+  };
+  const joinRoom = async () => {
+    const room = roomRef.current, code = normalizeRoomCode(joinCode); if (!room || code.length !== ROOM_CODE_LENGTH) return;
+    setJoinCode(code); await room.join(code, playerName);
+  };
+
+  useEffect(() => {
+    const room = new BackroomsRoom({
+      onView: (view) => { netViewRef.current = view; setNetView(view); },
+      onPlayers: (players) => { live.current.session.others = players; },
+      onHost: ({ index, seed: hostSeed }) => {
+        const current = live.current.session;
+        if (current.index !== index || current.seed !== hostSeed || current.host) resetSession(index, hostSeed, false, current.index !== index && ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
+        setMessage("Room found. Enter when you are ready");
+      },
+      onHostGone: () => { live.current.paused = true; setScreen("brief"); screenRef.current = "brief"; },
+      onSnapshot: (value) => {
+        const current = live.current.session; if (current.host || !applySnapshot(current, value)) return;
+        setSnapshotState({ elapsed: current.elapsed, phase: phaseAt(current.elapsed, current.timeLimit), timeLimit: current.timeLimit });
+        const signature = worldSignature(current);
+        if (signature !== lastWorld.current) { lastWorld.current = signature; bump((n) => n + 1); }
+      },
+      onClaim: (value) => {
+        const current = live.current.session; if (!current.host) return;
+        applyClaim(current, value); bump((n) => n + 1);
+        if (current.complete) endRef.current();
+      },
+      onLevel: (index, levelSeed) => {
+        const current = live.current.session;
+        if (current.index !== index || current.seed !== levelSeed) resetSession(index, levelSeed, false, ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
+      },
+      onAction: (action) => {
+        const current = live.current.session; if (!current.host) return;
+        if (action.kind === "stun") stunMonster(current, action.seconds);
+        if (action.kind === "hit") hitMonster(current);
+        bump((n) => n + 1);
+      },
+      onPlayerShot: (shot) => {
+        if (!applyPlayerShot(live.current.session, shot)) return;
+        keys.current.clear(); live.current.use = false; live.current.aiming = false;
+        live.current.controls.forward = live.current.controls.strafe = 0;
+        live.current.controls.jump = live.current.controls.sprint = false;
+        setPlayerStunned(true); setMessage("You were shot. Stunned for 5 seconds");
+      },
+      onEffect: (event) => handleEvent(event, false),
+    });
+    roomRef.current = room;
+    return () => {
+      room.leave(); roomRef.current = null;
+      if (scareTimer.current) clearTimeout(scareTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const full = () => { void toggleFullscreen(); };
+    const kd = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) { keys.current.clear(); syncControls(); return; }
+      if (screenRef.current !== "playing") return;
+      if (event.code === INVENTORY_KEY && !event.repeat) { event.preventDefault(); toggleInventory(); return; }
+      if (inventoryRef.current) { if (event.code === "Escape") toggleInventory(); return; }
+      if (event.code === "KeyR" && !event.repeat) { reloadGun(); return; }
+      if (event.code === "KeyV" && !event.repeat) { inspectHands(); return; }
+      const index = hotbarIndex(event.code);
+      if (index !== null) { selectSlot(index); return; }
+      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyC"].includes(event.code)) event.preventDefault();
+      if (event.code === "KeyF" && !event.repeat) { full(); return; }
+      if (event.code === "Escape" && screenRef.current === "playing") { release(); setScreen("paused"); return; }
+      if (event.code === INTERACT_KEY && !event.repeat && !live.current.paused) { live.current.use = true; return; }
+      keys.current.add(event.code); syncControls();
+    };
+    const ku = (event: KeyboardEvent) => { keys.current.delete(event.code); if (isTypingTarget(event.target)) keys.current.clear(); syncControls(); };
+    const mm = (event: MouseEvent) => {
+      if (document.pointerLockElement && !live.current.paused) {
+        if (Math.abs(event.movementX) > 300 || Math.abs(event.movementY) > 300) return;
+        live.current.controls.yaw -= event.movementX * .002;
+        live.current.pitch = Math.max(-1.4, Math.min(1.4, live.current.pitch - event.movementY * .002));
+      }
+    };
+    const md = (event: MouseEvent) => {
+      if (inventoryRef.current) return;
+      if (event.button === 2 && event.target instanceof HTMLCanvasElement && screenRef.current === "playing") { live.current.aiming = true; return; }
+      if (event.button !== 0 || !(event.target instanceof HTMLCanvasElement) || screenRef.current !== "playing") return;
+      if (document.pointerLockElement) fire(); else { live.current.paused = false; requestLock(); }
+    };
+    const lock = () => {
+      if (Date.now() < fullscreenTransition.current) return;
+      if (!document.pointerLockElement && screenRef.current === "playing" && !inventoryRef.current) {
+        keys.current.clear(); live.current.controls.forward = live.current.controls.strafe = 0;
+        live.current.paused = !isNetworked(); setScreen("paused"); screenRef.current = "paused";
+      }
+    };
+    const blur = () => { if (Date.now() < fullscreenTransition.current) return; if (screenRef.current === "playing") { release(); setScreen("paused"); } };
+    const wheel = (event: WheelEvent) => {
+      if (screenRef.current !== "playing" || inventoryRef.current || isTypingTarget(event.target)) return;
+      event.preventDefault(); selectSlot(cycleSlot(selectedRef.current, event.deltaY));
+    };
+    const mu = () => { live.current.aiming = false; };
+    const contextMenu = (e: MouseEvent) => { if (e.target instanceof HTMLCanvasElement) e.preventDefault(); };
+    addEventListener("wheel", wheel, { passive: false });
+    addEventListener("mouseup", mu); addEventListener("contextmenu", contextMenu);
+    addEventListener("keydown", kd); addEventListener("keyup", ku); addEventListener("mousemove", mm); addEventListener("mousedown", md);
+    addEventListener("blur", blur); document.addEventListener("pointerlockchange", lock);
+    const timer = setInterval(() => {
+      const current = live.current.session;
+      syncControls();
+      setPlayerStunned(playerIsStunned(current));
+      setSnapshotState(previous => Math.floor(previous.elapsed) === Math.floor(current.elapsed) && previous.phase === phaseAt(current.elapsed, current.timeLimit) && previous.timeLimit === current.timeLimit
+        ? previous : { elapsed: current.elapsed, phase: phaseAt(current.elapsed, current.timeLimit), timeLimit: current.timeLimit });
+      if (current.events.length) for (const event of current.events.splice(0)) handleEvent(event, current.host && isNetworked());
+      const room = roomRef.current;
+      if (room && isNetworked() && netViewRef.current.status !== "connecting") {
+        room.sendPlayer(current.me);
+        if (current.host) room.sendSnapshot(snapshot(current));
+        else if (++claimTick.current % 5 === 0) room.sendClaim(claim(current));
+      }
+    }, 100);
+    if (import.meta.env.DEV) {
+      const debug = {
+        get session() { return live.current.session; }, get room() { return roomRef.current; },
+        get controls() { return live.current.controls; }, get paused() { return live.current.paused; }, get screen() { return screenRef.current; }, get keys() { return [...keys.current]; },
+        get pitch() { return live.current.pitch; }, set pitch(value: number) { live.current.pitch = Math.max(-1.4, Math.min(1.4, value)); },
+        get selectedSlot() { return selectedRef.current; }, get heldItem() { return slotsRef.current[selectedRef.current]; },
+        audio: audioLevel, fire, reload: reloadGun, inspect: inspectHands,
+        get animation() { return { punch: live.current.punch, inspect: live.current.inspect, aiming: live.current.aiming }; },
+        interact: () => { const current = live.current.session, text = interact(current); if (!current.host) roomRef.current?.sendClaim(claim(current)); setMessage(text); bump((n) => n + 1); if (current.complete) endRef.current(); return text; },
+        goToLevel: loadLevel,
+        sim: (seconds: number) => { for (let t = 0; t < seconds; t += .05) stepSession(live.current.session, live.current.controls, .05); bump((n) => n + 1); if (live.current.session.dead || live.current.session.complete) endRef.current(); },
+      };
+      Object.assign(window, { __backrooms: debug });
+      const index = LEVEL_IDS.indexOf(new URLSearchParams(location.search).get("level") as typeof LEVEL_IDS[number]); if (index > 0) loadLevel(index);
+    }
+    return () => {
+      removeEventListener("wheel", wheel);
+      removeEventListener("mouseup", mu); removeEventListener("contextmenu", contextMenu);
+      clearInterval(timer); removeEventListener("keydown", kd); removeEventListener("keyup", ku); removeEventListener("mousemove", mm);
+      removeEventListener("mousedown", md); removeEventListener("blur", blur); document.removeEventListener("pointerlockchange", lock);
+      if (import.meta.env.DEV) delete (window as unknown as Record<string, unknown>)["__backrooms"];
+    };
+  }, []);
+
+  const t = countdownSeconds(snapshotState.elapsed, snapshotState.timeLimit), minutes = String(Math.floor(t / 60)).padStart(2, "0"), seconds = String(t % 60).padStart(2, "0");
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const copyCode = async () => {
+    let success = false;
+    try { await navigator.clipboard.writeText(netView.code); success = true; } catch {
+      const input = document.createElement("textarea"); input.value = netView.code;
+      input.className = "sr-only"; root.current?.append(input); input.select();
+      success = document.execCommand("copy"); input.remove();
+    }
+    setCopied(success); setMessage(success ? "Room code copied" : `Room code: ${netView.code}`);
+    if (success) { gameSound("ui"); setTimeout(() => setCopied(false), 2000); }
+  };
+  const leaveForHome = () => { roomRef.current?.leave(); };
+
+  return <div ref={root} className="backrooms fixed inset-0 overflow-hidden bg-hud text-foreground">
+    <BackroomsCanvas live={live.current} revision={revision} onInteraction={use} onEnd={end} />
+    {playerStunned && <div data-player-stunned="true" className="pointer-events-none absolute inset-0 z-40 bg-destructive/40">
+      <p role="status" className="absolute inset-x-0 top-[38%] text-center font-mono text-2xl text-foreground">STUNNED · 5 SECONDS</p>
+    </div>}
+    {scare && <div className="pointer-events-none absolute inset-0 z-40 bg-destructive/40" />}
+    <div className="pointer-events-none absolute inset-0 select-none font-mono">
+      <header className="absolute inset-x-0 top-3 z-10 px-4">
+        <div className="mx-auto flex min-h-8 w-full max-w-2xl flex-wrap items-center justify-center gap-x-5 gap-y-1 border-t border-primary py-1 text-sm uppercase">
+          <span>PHASE {snapshotState.phase}</span><span className="text-primary">{PHASE_NAMES[snapshotState.phase - 1]}</span><span>{minutes}:{seconds}</span>
+        </div>
+      </header>
+      {screen === "playing" && <>
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-2xl">+</div>
+        <div id="backrooms-prompt" className="absolute inset-x-0 top-[57%] text-center text-xl" />
+        {s.hide && <div className="absolute inset-x-0 top-[62%] text-center text-lg text-primary">CROUCHED · 75% CHANCE TO BE MISSED</div>}
+        <p className="sr-only" aria-live="polite">{message}</p>
+        <div className="backrooms-touch pointer-events-auto absolute bottom-36 left-3 right-3 flex flex-wrap gap-2">
+          <Button aria-label="Move left" variant="secondary" onPointerDown={() => live.current.touchX = -1} onPointerUp={() => live.current.touchX = 0} onPointerCancel={() => live.current.touchX = 0}>←</Button>
+          <Button aria-label="Move forward" variant="secondary" onPointerDown={() => live.current.touchY = 1} onPointerUp={() => live.current.touchY = 0} onPointerCancel={() => live.current.touchY = 0}>↑</Button>
+          <Button aria-label="Move right" variant="secondary" onPointerDown={() => live.current.touchX = 1} onPointerUp={() => live.current.touchX = 0} onPointerCancel={() => live.current.touchX = 0}>→</Button>
+          <Button variant="secondary" onClick={use}>Use</Button><Button variant="secondary" onClick={fire}>Fire</Button><Button variant="secondary" onClick={reloadGun}>Reload</Button><Button variant="secondary" onClick={inspectHands}>Inspect</Button>
+        </div>
+      </>}
+    </div>
+
+    {networked && <Button variant="ghost" size="sm" title="Copy room code" aria-label="Copy room code" onClick={() => void copyCode()} className="absolute bottom-20 right-3 z-30 font-mono">{copied ? <Check /> : <Copy />}{copied ? "Copied" : netView.code}</Button>}
+
+    {screen === "playing" && <Button variant="ghost" size="icon" title="Inventory" aria-label="Inventory" onClick={toggleInventory} className="absolute right-3 top-16 z-30"><Backpack /></Button>}
+    {screen === "playing" && <InventoryHud session={s} slots={slots} selected={selected} onSelect={selectSlot} onSwap={moveSlot} onClose={toggleInventory} open={inventoryOpen} />}
+    {screen !== "playing" && !(screen === "dead" && scare) && <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-hud/75 p-4">
+      <section className="my-auto w-full max-w-xl border-l-4 border-primary p-5 sm:p-7">
+        <p className="font-mono text-xs text-primary">SPEEDRUN / THE BACKROOMS</p>
+        <h1 className="mt-3 font-mono text-2xl">{screen === "brief" ? `Level ${level.id}` : screen === "paused" ? networked ? "Game menu" : "Paused" : screen === "dead" ? "You were found" : screen === "finished" ? "Reality restored" : "Level escaped"}</h1>
+        <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
+        {screen === "brief" && <>
+          <p className="mt-3 font-mono text-xl">{level.task}</p>
+          <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click fire</p>
+          <p className="mt-2 font-mono text-lg text-muted-foreground">{s.index === 7 ? "The chase starts immediately." : "Five phases. The hunt grows more dangerous as time runs out."}{networked ? " Shared games never pause." : ""}</p>
+        </>}
+        {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}
+        {screen === "escaped" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You repaired the ladder and slipped through the wall." : "The exit leads deeper into the Backrooms."} {networked && !isHost ? "Waiting for the host to open the next level." : `Next: Level ${LEVELS[s.index + 1]?.id}.`}</p>}
+        {screen === "finished" && <p className="mt-3 font-mono text-xl">{s.index === 0 ? "You found the vent key and opened the door beyond the pitfalls. You made it out." : "All eight levels escaped. You made it out."}</p>}
+
+        {(screen === "finished" || screen === "escaped") && result && <div className="mt-3 font-mono text-xl">
+          <p>Predicted · {formatTime(result.estimateMs)}</p><p>Actual · {formatTime(result.timeMs)}</p>
+          <p className="text-primary">Estimation delta · {formatTime(estimationDelta(result))}</p>
+          <Button className="mt-3" disabled={saved} onClick={() => { setBoard(saveEntry(result, `backrooms-level-${s.index}`)); setSaved(true); }}>{saved ? "Score saved" : "Save accuracy score"}</Button>
+          {board && <AccuracyBoard list={board} />}
+        </div>}
+
+        {screen === "brief" && <div className="mt-5 border-y border-panel-edge py-4">
+          <PredictionInput value={prediction} onChange={setPrediction} />
+          {prediction && predictedMs === null && <p role="alert" className="font-mono text-lg text-destructive">Enter a positive time like 03:45, with seconds in steps of 5 (00, 05, 10 … 55).</p>}
+          <p className="mb-3 font-mono text-lg text-muted-foreground">Your prediction is separate from the phase time limit. In shared rooms, actual time starts when you enter.</p>
+          <Button variant="ghost" onClick={() => setBoard(board ? null : loadBoard(`backrooms-level-${s.index}`))}>Leaderboard · this device · Level {level.id}</Button>
+          {board && (board.length ? <AccuracyBoard list={board} /> : <p className="font-mono text-lg">No completed runs yet.</p>)}
+          <label className="font-mono text-lg text-muted-foreground" htmlFor="time-limit">Time limit (minutes)</label>
+          <input id="time-limit" type="number" min={5} step={5} className={`${inputClass} mt-1 w-full`} value={netView.status === "guest" ? s.timeLimit / 60 : timeLimitInput} disabled={networked || netView.status === "connecting"} aria-invalid={!networked && !validTimeLimit} onChange={(event) => {
+            const value = event.target.value; setTimeLimitInput(value);
+            if (validTimeLimitMinutes(Number(value))) {
+              s.timeLimit = Number(value) * 60;
+              setSnapshotState({ elapsed: s.elapsed, phase: phaseAt(s.elapsed, s.timeLimit), timeLimit: s.timeLimit });
+            }
+          }} />
+          <p className="mt-1 mb-3 font-mono text-lg text-muted-foreground">Choose a positive multiple of 5 minutes. Each phase gets one fifth of the time. Shared rooms use the host's limit.</p>
+          {!networked && !validTimeLimit && <p className="mb-3 font-mono text-lg text-destructive" role="alert">Time limit must be a positive multiple of 5 minutes.</p>}
+          <label className="font-mono text-lg text-muted-foreground" htmlFor="explorer-name">Display name · no account needed</label>
+          <input id="explorer-name" className={`${inputClass} mt-1 w-full`} value={playerName} maxLength={14} disabled={networked || netView.status === "connecting"} onChange={(event) => setPlayerName(event.target.value)} />
+          {!networked && netView.status !== "connecting" && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Button type="button" variant="secondary" onClick={() => void hostRoom()} disabled={!validTimeLimit || predictedMs === null}>Open to LAN <span className="text-xs text-muted-foreground">create code</span></Button>
+            <div className="flex gap-2"><input aria-label="Room code" className={`${inputClass} w-full uppercase`} value={joinCode} maxLength={ROOM_CODE_LENGTH} placeholder="ROOM CODE" onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))} /><Button type="button" variant="outline" disabled={joinCode.length !== ROOM_CODE_LENGTH} onClick={() => void joinRoom()}>Join</Button></div>
+          </div>}
+          {netView.status === "connecting" && <p className="mt-3 font-mono text-xl text-primary">Finding room {netView.code}…</p>}
+          {networked && <div className="mt-3 flex flex-wrap items-center gap-3 font-mono text-lg"><Button type="button" variant="ghost" onClick={() => void copyCode()}>{copied ? <Check /> : <Copy />} {copied ? "Copied" : `Room ${netView.code}`}</Button><span className="text-muted-foreground">{netView.roster.map((p) => p.name).join(", ") || "Connecting…"}</span></div>}
+          {netView.error && <p className="mt-2 font-mono text-lg text-destructive" role="alert">{netView.error}</p>}
+        </div>}
+
+        <div className="mt-5 flex flex-wrap gap-2">
+          {(screen === "brief" || screen === "paused") && <Button onClick={start} disabled={(screen === "brief" && predictedMs === null) || (!networked && !validTimeLimit) || netView.status === "connecting" || (netView.status === "guest" && !netView.hostFound)}><Play /> {screen === "paused" ? "Resume" : networked ? "Enter shared level" : "Enter alone"}</Button>}
+          {screen === "escaped" && (!networked || isHost) && <Button onClick={() => loadLevel(s.index + 1)}>Plan next level</Button>}
+          {screen === "finished" && (!networked || isHost) && <Button onClick={() => loadLevel(0)}><RotateCcw />Play again</Button>}
+          {screen === "dead" && (!networked || isHost) && <Button onClick={() => loadLevel(s.index)}><RotateCcw />Retry level</Button>}
+          {screen === "paused" && !networked && <Button variant="outline" onClick={() => { s.dead = true; release(); setScreen("dead"); }}>Give up</Button>}
+          {networked && <Button variant="outline" onClick={leaveRoom}><LogOut />Leave room</Button>}
+          <Button asChild variant="secondary"><Link to="/" onClick={leaveForHome}><ArrowLeft />Home</Link></Button>
+          <Button aria-label="Fullscreen" title="Fullscreen" size="icon" variant="secondary" onClick={() => void toggleFullscreen()}><Expand /></Button>
+        </div>
+        {screen !== "finished" && <div className="mt-5 flex flex-wrap gap-2 border-t border-panel-edge pt-3 font-mono text-lg text-muted-foreground">{LEVEL_IDS.map((id, i) => <span key={id} className={i === s.index ? "text-primary" : ""}>{id}{i < 7 ? " →" : ""}</span>)}</div>}
+      </section>
+    </div>}
+  </div>;
+}

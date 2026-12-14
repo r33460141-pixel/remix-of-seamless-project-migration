@@ -133,10 +133,6 @@ export function createSession(index = 0, seed = 1, timeLimit = DEFAULT_TIME_LIMI
     session.desks.push({ x: p.x, z: p.z }); p.y = DESK_TOP + (p.kind === "rung" || index === 0 ? .045 : .325);
   }
   session.desks = session.desks.filter((d, i, list) => list.findIndex(other => other.x === d.x && other.z === d.z) === i);
-  session.desks.forEach((d, i) => {
-    session.props.push({ id: `loot-${i}`, kind: deskLoot(session, i), x: d.x + .65, y: DESK_TOP + .12, z: d.z });
-    session.props.push({ id: `drawer-loot-${i}`, kind: "ammo", x: d.x + DRAWER_X, y: DRAWER_Y, z: d.z + .65 });
-  });
   const baseCollision = v.collisionAt;
   v.collisionAt = (x, y, z) => {
     if (baseCollision ? baseCollision(x, y, z) : voxelCollision(v, x, y, z)) return true;
@@ -161,14 +157,13 @@ export function lightState(seconds: number, timeLimit = DEFAULT_TIME_LIMIT): "on
   const c = (seconds - phaseSeconds + 2.5) % 30;
   return c < 2.5 ? "flicker" : c < 5.5 ? "dark" : "on";
 }
-export function deskLoot(s: Session, i: number): Loot { return (i + s.seed + s.index) % 2 === 0 ? "gun" : "ammo"; }
 export function objectiveCount(s: Session) { return s.collected.filter((id) => id.startsWith("item-")).length; }
 export function rungCount(s: Session) { return s.collected.filter((id) => id.startsWith("rung-")).length; }
 export function canLeave(s: Session) {
   return objectiveCount(s) >= getLevel(s.index).required && (s.index !== 0 || (s.repaired && s.climbed));
 }
 export function visibleProp(s: Session, p: Prop) {
-  return !s.collected.includes(p.id) && (!p.id.startsWith("drawer-loot-") || s.opened.includes(p.id.replace("drawer-loot-", "drawer-")));
+  return p.kind !== "gun" && p.kind !== "ammo" && !s.collected.includes(p.id) && (!p.id.startsWith("drawer-loot-") || s.opened.includes(p.id.replace("drawer-loot-", "drawer-")));
 }
 export function dropPose(s: Session, p: Prop) {
   if (!p.id.startsWith("drawer-loot-")) return { x: p.x, y: p.y, z: p.z };
@@ -193,11 +188,6 @@ export function interact(s: Session): string {
     if (s.opened.includes(id)) return "This drawer is open";
     s.opened.push(id);
     return "Drawer opened";
-  }
-  if (p.kind === "gun" || p.kind === "ammo") {
-    s.collected.push(p.id);
-    if (p.kind === "gun") { s.inv.gun = true; s.inv.ammo += AMMO_PACK; return "Picked up pistol and ammo"; }
-    s.inv.ammo += AMMO_PACK; return "Picked up ammo";
   }
   if (p.kind === "objective" || p.kind === "rung") {
     s.collected.push(p.id);

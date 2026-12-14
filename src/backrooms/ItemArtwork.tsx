@@ -3,16 +3,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { SkeletonUtils } from "three-stdlib";
-import fists from "@/assets/models/fists-upload.glb.asset.json";
-import gun from "@/assets/models/pistol-upload.glb.asset.json";
-import key from "@/assets/models/key-upload.glb.asset.json";
-import ammo from "@/assets/models/ammo-magazine.glb.asset.json";
+import fists from "@/assets/models/supplied-fists.glb.asset.json";
+import key from "@/assets/models/vent-key.glb.asset.json";
 import { colorToken } from "./materials";
 import { isMesh, visibleBounds } from "./viewmodel-rig";
 import type { ItemKind } from "./inventory";
-import { AMMO_TILT } from "./prop-details";
 
-const sources = { fists: fists.url, gun: gun.url, objective: key.url, ammo: ammo.url };
+const sources = { fists: fists.url, objective: key.url };
 const pictures = new Map<ItemKind, Promise<string>>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -28,7 +25,6 @@ async function renderItem(kind: ItemKind) {
       if (!isMesh(node)) return;
       node.frustumCulled = false;
       const materials = Array.isArray(node.material) ? node.material : [node.material];
-      if (kind === "gun") node.visible = materials.some(material => material.name === "Level_1.004");
       if (kind === "fists") {
         node.visible = !materials.some(material => /skybox/i.test(material.name));
         // A material list draws nothing on geometry without groups, so keep a single material single.
@@ -59,7 +55,6 @@ async function renderItem(kind: ItemKind) {
     still.position.copy(center).negate(); object.add(still);
     if (kind === "fists") object.rotation.y = Math.PI;
     if (kind === "objective") object.rotation.z = Math.PI / 2;
-    if (kind === "ammo") object.rotation.z = AMMO_TILT;
   }
   object.updateMatrixWorld(true);
   const bounds = visibleBounds(object), size = bounds.getSize(new THREE.Vector3());
@@ -83,7 +78,7 @@ function picture(kind: ItemKind) {
 }
 // Draw every thumbnail during the briefing so a pickup never pauses play to render one.
 export function preloadItemArtwork() {
-  for (const kind of ["fists", "gun", "objective", "ammo", "rung"] as const) void picture(kind).catch(() => undefined);
+  for (const kind of ["fists", "objective", "rung"] as const) void picture(kind).catch(() => undefined);
 }
 export function ItemArtwork({ kind }: { kind: ItemKind }) {
   const [src, setSrc] = useState<string>();

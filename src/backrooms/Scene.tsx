@@ -6,23 +6,21 @@ import { useGLTF, useAnimations } from "@react-three/drei";
 import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { SkeletonUtils } from "three-stdlib";
 import { SIZE, WALL_H } from "@/game/maze";
-import { LEVELS, usesCaptainClark, lightState, advanceSession, nearby, nearThing, visibleProp, dropPose, type Prop, type Session, type Controls, type Player } from "./rules";
+import { LEVELS, usesCaptainClark, lightState, advanceSession, nearby, nearThing, visibleProp, type Session, type Controls, type Player } from "./rules";
 import { colorToken, makeMaterials, type Materials } from "./materials";
-import entityModel from "@/assets/models/entity-upload.glb.asset.json";
-import clarkRunningAsset from "@/assets/models/clark-running-upload.glb.asset.json";
-import playerAsset from "@/assets/models/hazmat-upload.usdz.asset.json";
-import mapAsset from "@/assets/models/lobby-upload.glb.asset.json";
-import pistolAsset from "@/assets/models/pistol-upload.glb.asset.json";
-import fistsAsset from "@/assets/models/fists-upload.glb.asset.json";
+import entityModel from "@/assets/models/supplied-entity.glb.asset.json";
+import clarkRunningAsset from "@/assets/models/supplied-clark.glb.asset.json";
+import playerAsset from "@/assets/models/supplied-player.usdz.asset.json";
+import mapAsset from "@/assets/models/supplied-lobby.glb.asset.json";
+import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { HazmatAvatar, ImportedMap } from "./UploadedModels";
-import { Viewmodel, DroppedPistol } from "./Viewmodel";
+import { Viewmodel } from "./Viewmodel";
 import { MAP_LADDER, VENT_END, VENT_FLOOR } from "./uploaded-map";
 import { gameSound } from "./sound";
 import { ModelBoundary } from "./ModelBoundary";
 import { FallbackMap } from "./FallbackMap";
 import { UploadedDesk, UploadedProp, deskAsset, keyAsset } from "./FurnitureModels";
-import { AmmoModel, ammoAsset } from "./AmmoModel";
 import { RenderBudget } from "@/game/RenderBudget";
 import { NearbyLights } from "./NearbyLights";
 import { preloadItemArtwork } from "./ItemArtwork";
@@ -101,13 +99,6 @@ function RemotePlayer({ player }: { player: Player }) {
   return <group ref={group} position={[player.x, player.y, player.z]} visible={player.alive}><ModelBoundary assetUrl={playerAsset.url} fallback={<FallbackCharacter />}><Suspense fallback={<FallbackCharacter />}><HazmatAvatar player={player} /></Suspense></ModelBoundary></group>;
 }
 
-function DroppedItem({ s, p, mats }: { s: Session; p: Prop; mats: Materials }) {
-  const group = useRef<THREE.Group>(null);
-  useFrame(() => { const pose = dropPose(s, p); group.current?.position.set(pose.x, pose.y, pose.z); });
-  return <group ref={group} position={[p.x, p.y, p.z]}>
-    {p.kind === "gun" ? <ModelBoundary assetUrl={pistolAsset.url} fallback={<Box at={[0, 0, 0]} size={[.25, .08, .12]} material={mats.metal} />}><Suspense fallback={null}><DroppedPistol /></Suspense></ModelBoundary> : p.kind === "ammo" ? <ModelBoundary assetUrl={ammoAsset.url} fallback={null}><Suspense fallback={null}><AmmoModel /></Suspense></ModelBoundary> : <mesh material={mats.metal}><cylinderGeometry args={[.065, .065, .24, 8]} /></mesh>}
-  </group>;
-}
 function KeyShape({ mats }: { mats: Materials }) {
   return <group rotation-x={-Math.PI / 2}>
     <mesh material={mats.key}><torusGeometry args={[.12, .035, 8, 16]} /></mesh>
@@ -157,7 +148,7 @@ function Props({ s, mats }: { s: Session; mats: Materials }) {
         {[0, 2, 4, 6].map((z) => <Box key={z} at={[0, 2.16, z - 3]} size={[2, .03, .15]} material={mats.light} />)}
       </group>
     </>}
-    {s.props.filter((p) => visibleProp(s, p)).map((p) => p.kind === "gun" || p.kind === "ammo" ? <DroppedItem key={p.id} s={s} p={p} mats={mats} /> : <group key={p.id} position={[p.x, p.y, p.z]}>
+    {s.props.filter((p) => visibleProp(s, p)).map((p) => <group key={p.id} position={[p.x, p.y, p.z]}>
       {p.kind === "objective" && (s.index === 0 ? <>
         <ModelBoundary assetUrl={keyAsset.url} fallback={<KeyShape mats={mats} />}><Suspense fallback={<KeyShape mats={mats} />}><UploadedProp kind="key" /></Suspense></ModelBoundary>
       </> : <><Box at={[0, 0, 0]} size={[.55, .65, .16]} material={mats.metal} /><Box at={[0, .06, .1]} size={[.3, .35, .06]} material={mats.key} /></>)}
@@ -247,7 +238,7 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       glReady.current?.setAttribute("data-death-ready", "1");
     }
     const p = nearby(s), thing = nearThing(s);
-    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : "Q · Repair ladder" : `Q · ${p.kind === "rung" ? "Ladder rung" : p.kind === "ammo" ? "Ammo" : p.kind === "gun" ? "Pistol" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
+    const text = p ? p.kind === "exit" ? s.index === 0 ? "Q · Open exit door" : "Q · Exit" : p.kind === "ladder" ? s.repaired ? s.body.y >= VENT_FLOOR - .1 ? "Q · Descend ladder" : "Q · Climb ladder" : "Q · Repair ladder" : `Q · ${p.kind === "rung" ? "Ladder rung" : level.item}` : thing ? s.opened.includes(`drawer-${thing.i}`) ? "Open drawer" : "Q · Open drawer" : "";
     if (text !== prompt.current) { prompt.current = text; const el = document.getElementById("backrooms-prompt"); if (el) el.textContent = text; }
   });
   const clark = usesCaptainClark(s);
@@ -271,14 +262,14 @@ function Scene({ live, revision, onInteraction, onEnd }: { live: Live; revision:
       </ModelBoundary>
     </group>
     <group ref={hand}>
-      <ModelBoundary assetUrl={s.inv.gun && !live.unarmed ? pistolAsset.url : fistsAsset.url} fallback={null}><Suspense fallback={null}><Viewmodel live={live} /></Suspense></ModelBoundary>
+      <ModelBoundary assetUrl={fistsAsset.url} fallback={null}><Suspense fallback={null}><Viewmodel live={live} /></Suspense></ModelBoundary>
     </group>
   </>;
 }
 export function BackroomsCanvas(props: { live: Live; revision: number; onInteraction: () => void; onEnd: () => void }) {
   // Fetch models that only appear mid-run while the briefing is still on screen.
   useEffect(() => {
-    for (const url of [pistolAsset.url, ammoAsset.url, keyAsset.url]) useGLTF.preload(url);
+    for (const url of [fistsAsset.url, keyAsset.url]) useGLTF.preload(url);
     // Other explorers wear this suit.
     useLoader.preload(USDLoader, playerAsset.url);
     preloadItemArtwork();

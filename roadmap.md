@@ -11,3 +11,7 @@
 - [x] Add five-second player-shot stun and red screen; verify host-to-guest and guest-to-host hits, blocked movement, recovery, and 147 passing tests.
 
 - [x] Move the ladder room above the roof, spawn only one vent key, and finish only when opening the locked pitfall door; 156 tests and preview escape-sequence checks passed.
+
+# Current request
+- [ ] Remake both mode images, with a horizontal End portal for Classic and supplied-model references for Backrooms.
+- [ ] Remove gun and ammo pickups, inventory entries, rendering, and controls from playable Backrooms; verify tests and preview.

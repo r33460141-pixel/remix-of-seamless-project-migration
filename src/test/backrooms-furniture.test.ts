@@ -45,6 +45,11 @@ describe("solid Backrooms furniture", () => {
             stepSession(s, { ...idle, forward: -1 }, .05);
         expect(Math.hypot(s.body.x - before.x, s.body.z - before.z)).toBeGreaterThan(.5);
     });
+    it("does not offer guns or ammo in any hotbar slot", () => {
+        expect(INITIAL_HOTBAR).not.toContain("gun");
+        expect(INITIAL_HOTBAR).not.toContain("ammo");
+        expect(INITIAL_HOTBAR.filter(Boolean)).toEqual(["fists", "objective", "rung"]);
+    });
     it("does not offer blocks in any hotbar slot", () => {
         expect(INITIAL_HOTBAR).toHaveLength(9);
         expect(INITIAL_HOTBAR).not.toContain("blocks");

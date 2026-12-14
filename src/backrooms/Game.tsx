@@ -5,8 +5,8 @@ import { ArrowLeft, Expand, Play, RotateCcw, Copy, Check, LogOut, Backpack } fro
 import { BackroomsCanvas, type Live } from "./Scene";
 import {
   getLevel, applyClaim, applySnapshot, claim, createSession, interact, LEVELS, LEVEL_IDS, completionScreen,
-  makeNoise, reload, objectiveCount, phaseAt, rungCount, shoot, snapshot, stepSession,
-  stunMonster, hitMonster, applyPlayerShot, playerIsStunned, type GameEvent,
+  objectiveCount, phaseAt, rungCount, snapshot, stepSession,
+  playerIsStunned, type GameEvent,
 } from "./rules";
 import {
   BackroomsRoom, makeRoomCode, normalizeRoomCode, OFFLINE_VIEW, ROOM_CODE_LENGTH,
@@ -56,7 +56,7 @@ export function BackroomsGame() {
   const selectedRef = useRef(0);
   const selectSlot = (index: number) => {
     selectedRef.current = index; setSelected(index);
-    live.current.unarmed = slotsRef.current[index] !== "gun"; live.current.aiming = false;
+    live.current.unarmed = true; live.current.aiming = false;
   };
   const moveSlot = (from: number, to: number) => {
     const next = swapSlots(slotsRef.current, from, to); slotsRef.current = next; setSlots(next); selectSlot(selectedRef.current);
@@ -169,24 +169,9 @@ export function BackroomsGame() {
     const current = live.current.session;
     if (live.current.paused || inventoryRef.current || screenRef.current !== "playing" || playerIsStunned(current)) return;
     const held = slotsRef.current[selectedRef.current];
-    if (held && held !== "gun" && held !== "fists") return;
-    if (!current.inv.gun || live.current.unarmed) { live.current.punch = (live.current.punch ?? 0) + 1; gameSound("search"); return; }
-    const result = shoot(current, live.current.controls.yaw, live.current.pitch);
-    if (!result.fired) { gameSound("empty"); setMessage(current.hide ? "You cannot fire while hidden" : current.inv.gun ? current.inv.ammo ? "Reload your pistol" : "No rounds left" : "Find a pistol on a desk"); return; }
-    live.current.shot = (live.current.shot ?? 0) + 1;
-    gameSound("shot"); makeNoise(current, current.body.x, current.body.z, 24);
-    if (result.playerId) {
-      roomRef.current?.sendPlayerShot(result.playerId);
-      setMessage("Hit. The player is stunned for 5 seconds");
-    } else if (result.hit) {
-      if (current.host) hitMonster(current); else roomRef.current?.sendAction({ kind: "hit" });
-      setMessage("Hit. The character is stunned");
-    } else setMessage(`Shot fired · ${current.inv.loaded} rounds left`);
-    bump((n) => n + 1);
-  };
-  const reloadGun = () => {
-    if (screenRef.current !== "playing" || live.current.paused || inventoryRef.current || live.current.unarmed) return;
-    if (reload(live.current.session)) { gameSound("search"); setMessage("Reloading…"); bump(n => n + 1); }
+    if (held && held !== "fists") return;
+    live.current.punch = (live.current.punch ?? 0) + 1;
+    gameSound("search");
   };
   const inspectHands = () => { live.current.inspect = (live.current.inspect ?? 0) + 1; };
   const toggleInventory = () => {
@@ -238,19 +223,9 @@ export function BackroomsGame() {
         const current = live.current.session;
         if (current.index !== index || current.seed !== levelSeed) resetSession(index, levelSeed, false, ["playing", "escaped", "paused", "dead"].includes(screenRef.current));
       },
-      onAction: (action) => {
-        const current = live.current.session; if (!current.host) return;
-        if (action.kind === "stun") stunMonster(current, action.seconds);
-        if (action.kind === "hit") hitMonster(current);
-        bump((n) => n + 1);
-      },
-      onPlayerShot: (shot) => {
-        if (!applyPlayerShot(live.current.session, shot)) return;
-        keys.current.clear(); live.current.use = false; live.current.aiming = false;
-        live.current.controls.forward = live.current.controls.strafe = 0;
-        live.current.controls.jump = live.current.controls.sprint = false;
-        setPlayerStunned(true); setMessage("You were shot. Stunned for 5 seconds");
-      },
+      // Ignore legacy combat messages in weapon-free sessions.
+      onAction: () => {},
+      onPlayerShot: () => {},
       onEffect: (event) => handleEvent(event, false),
     });
     roomRef.current = room;
@@ -267,7 +242,6 @@ export function BackroomsGame() {
       if (screenRef.current !== "playing") return;
       if (event.code === INVENTORY_KEY && !event.repeat) { event.preventDefault(); toggleInventory(); return; }
       if (inventoryRef.current) { if (event.code === "Escape") toggleInventory(); return; }
-      if (event.code === "KeyR" && !event.repeat) { reloadGun(); return; }
       if (event.code === "KeyV" && !event.repeat) { inspectHands(); return; }
       const index = hotbarIndex(event.code);
       if (index !== null) { selectSlot(index); return; }
@@ -287,7 +261,6 @@ export function BackroomsGame() {
     };
     const md = (event: MouseEvent) => {
       if (inventoryRef.current) return;
-      if (event.button === 2 && event.target instanceof HTMLCanvasElement && screenRef.current === "playing") { live.current.aiming = true; return; }
       if (event.button !== 0 || !(event.target instanceof HTMLCanvasElement) || screenRef.current !== "playing") return;
       if (document.pointerLockElement) fire(); else { live.current.paused = false; requestLock(); }
     };
@@ -329,7 +302,7 @@ export function BackroomsGame() {
         get controls() { return live.current.controls; }, get paused() { return live.current.paused; }, get screen() { return screenRef.current; }, get keys() { return [...keys.current]; },
         get pitch() { return live.current.pitch; }, set pitch(value: number) { live.current.pitch = Math.max(-1.4, Math.min(1.4, value)); },
         get selectedSlot() { return selectedRef.current; }, get heldItem() { return slotsRef.current[selectedRef.current]; },
-        audio: audioLevel, fire, reload: reloadGun, inspect: inspectHands,
+        audio: audioLevel, fire, inspect: inspectHands,
         get animation() { return { punch: live.current.punch, inspect: live.current.inspect, aiming: live.current.aiming }; },
         interact: () => { const current = live.current.session, text = interact(current); if (!current.host) roomRef.current?.sendClaim(claim(current)); setMessage(text); bump((n) => n + 1); if (current.complete) endRef.current(); return text; },
         goToLevel: loadLevel,
@@ -382,7 +355,7 @@ export function BackroomsGame() {
           <Button aria-label="Move left" variant="secondary" onPointerDown={() => live.current.touchX = -1} onPointerUp={() => live.current.touchX = 0} onPointerCancel={() => live.current.touchX = 0}>←</Button>
           <Button aria-label="Move forward" variant="secondary" onPointerDown={() => live.current.touchY = 1} onPointerUp={() => live.current.touchY = 0} onPointerCancel={() => live.current.touchY = 0}>↑</Button>
           <Button aria-label="Move right" variant="secondary" onPointerDown={() => live.current.touchX = 1} onPointerUp={() => live.current.touchX = 0} onPointerCancel={() => live.current.touchX = 0}>→</Button>
-          <Button variant="secondary" onClick={use}>Use</Button><Button variant="secondary" onClick={fire}>Fire</Button><Button variant="secondary" onClick={reloadGun}>Reload</Button><Button variant="secondary" onClick={inspectHands}>Inspect</Button>
+          <Button variant="secondary" onClick={use}>Use</Button><Button variant="secondary" onClick={fire}>Punch</Button><Button variant="secondary" onClick={inspectHands}>Inspect</Button>
         </div>
       </>}
     </div>
@@ -398,7 +371,7 @@ export function BackroomsGame() {
         <h2 className="mt-1 font-mono text-2xl text-primary">{level.name}</h2>
         {screen === "brief" && <>
           <p className="mt-3 font-mono text-xl">{level.task}</p>
-          <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click fire</p>
+          <p className="mt-3 font-mono text-lg text-muted-foreground">WASD / arrows · Mouse look · Shift sprint · Space jump · Q use · E inventory · C crouch · Click punch</p>
           <p className="mt-2 font-mono text-lg text-muted-foreground">{s.index === 7 ? "The chase starts immediately." : "Five phases. The hunt grows more dangerous as time runs out."}{networked ? " Shared games never pause." : ""}</p>
         </>}
         {screen === "dead" && <p className="mt-3 font-mono text-xl">{networked && !isHost ? "The host can restart the level. Watch the room or leave while you wait." : "Keep moving when the lights fail. Sprint between corridors and plan your escape route."}</p>}

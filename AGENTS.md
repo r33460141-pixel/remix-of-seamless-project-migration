@@ -48,3 +48,5 @@ use the editor.
 - Preload models and item thumbnails during the briefing and precompile hidden characters once loaded, so nothing is fetched, parsed or compiled at the moment it first appears in play.
 
 - Keep lobby vent bounds, height, key placement and the supplied pitfall door coordinates in `src/backrooms/uploaded-map.ts`; both collision and rendering consume them so the elevated room and escape interaction agree.
+- Backrooms is weapon-free: never spawn or expose gun/ammo items, load their media, or subscribe the game UI to legacy shot/hit actions; keep fists, objectives and ladder rungs available. Legacy simulation helpers remain isolated for compatibility tests.
+- Mode cover artwork is imported through descriptive CDN asset pointers in the home chooser, so regenerated images can replace covers without altering game simulation.

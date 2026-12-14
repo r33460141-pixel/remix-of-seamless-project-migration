@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo } from "react";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
-import deskAsset from "@/assets/models/desk-upload.glb.asset.json";
+import deskAsset from "@/assets/models/supplied-desk.glb.asset.json";
 import lockerAsset from "@/assets/models/locker-upload.glb.asset.json";
-import keyAsset from "@/assets/models/key-upload.glb.asset.json";
+import keyAsset from "@/assets/models/vent-key.glb.asset.json";
 import { TABLE_PARTS, drawerParts, DRAWER_X, DRAWER_Y } from "./furniture";
 import { KEY_LENGTH, LOCKER_SLIT_HEIGHTS, LOCKER_SLIT_HALF_WIDTH, LOCKER_SLIT_HALF_HEIGHT, LOCKER_FRONT_DEPTH } from "./prop-details";
 

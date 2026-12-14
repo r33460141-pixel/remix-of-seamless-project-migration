@@ -2,7 +2,7 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
-import mapAsset from "@/assets/models/lobby-upload.glb.asset.json";
+import mapAsset from "@/assets/models/supplied-lobby.glb.asset.json";
 import { AnimatedCharacter } from "./AnimatedCharacter";
 import { MAP_TRANSFORM } from "./map-data";
 import { lightState, type Player, type Session } from "./rules";

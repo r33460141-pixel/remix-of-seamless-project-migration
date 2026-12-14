@@ -16,7 +16,7 @@ describe("Backrooms requested controls and escape", () => {
   it("cycles nine hotbar slots and swaps equipped items with backpack slots", () => {
     expect(cycleSlot(8, 1)).toBe(0);
     expect(cycleSlot(0, -1)).toBe(8);
-    expect(swapSlots(["fists", "gun", null], 1, 2)).toEqual(["fists", null, "gun"]);
+    expect(swapSlots(["fists", "objective", null], 1, 2)).toEqual(["fists", null, "objective"]);
   });
   it("isolates room code typing from game keybinds", () => {
     expect(isTypingTarget(document.createElement("input"))).toBe(true);

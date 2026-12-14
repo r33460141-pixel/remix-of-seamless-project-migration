@@ -1,6 +1,6 @@
 import { requireValue } from "@/lib/required-value";
 import { describe, expect, it } from "vitest";
-import { DESK_SURVIVAL, PEEK_SECONDS, PHASES, PHASE_SECONDS, deskLoot, canLeave, createSession, interact, lightState, phaseAt, shoot, stepSession, stepWorld, usesCaptainClark, type Player, } from "@/backrooms/rules";
+import { DESK_SURVIVAL, PEEK_SECONDS, PHASES, PHASE_SECONDS, canLeave, createSession, interact, lightState, phaseAt, shoot, stepSession, stepWorld, usesCaptainClark, type Player, } from "@/backrooms/rules";
 const IDLE = { forward: 0, strafe: 0, yaw: 0, sprint: false, jump: false, crouch: false };
 const player = (id: string, x: number, z: number, over: Partial<Player> = {}): Player => ({ id, name: id, x, y: 0, z, yaw: 0, alive: true, hide: null, moving: false, sprint: false, crouch: false, ...over });
 const has = (s: {
@@ -120,13 +120,11 @@ describe("Backrooms hiding, loot and hunt rules", () => {
         expect(s.monster).not.toHaveProperty("disguise");
         expect(s.events.map((e) => e.type as string)).not.toContain("chat");
     });
-    it("puts only pistols or reserve rounds on desks, never flash grenades", () => {
+    it("keeps desks free of guns and ammo", () => {
         const s = createSession();
-        expect(deskLoot(s, 0)).toBe("ammo");
-        expect(deskLoot(s, 1)).toBe("gun");
-        const loot = s.props.filter(p => p.id.startsWith("loot-"));
-        expect(loot.length).toBeGreaterThan(0);
-        expect(loot.every(p => p.kind === "gun" || p.kind === "ammo")).toBe(true);
+        expect(s.props.filter(p => p.kind === "gun" || p.kind === "ammo")).toEqual([]);
+        expect(s.inv.gun).toBe(false);
+        expect(s.inv.ammo).toBe(0);
         expect(s.inv).not.toHaveProperty("blocks");
         expect(s).not.toHaveProperty("barrels");
         expect(s).not.toHaveProperty("parkour");

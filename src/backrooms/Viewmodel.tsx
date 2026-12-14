@@ -3,13 +3,11 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { SkeletonUtils } from "three-stdlib";
-import pistolAsset from "@/assets/models/pistol-upload.glb.asset.json";
-import fistsAsset from "@/assets/models/fists-upload.glb.asset.json";
+import fistsAsset from "@/assets/models/supplied-fists.glb.asset.json";
 import { colorToken } from "./materials";
-import { FIST_WIDTH, FIST_DISTANCE, FIST_HEIGHT, fistDistance, GUN_CLIPS, locomotionClip } from "./animation";
-import { addGunHands, isMesh, visibleBounds, ARM_LENGTH_SCALE, ARM_THICKNESS_SCALE } from "./viewmodel-rig";
+import { FIST_WIDTH, FIST_DISTANCE, FIST_HEIGHT, fistDistance } from "./animation";
+import { isMesh, visibleBounds, ARM_LENGTH_SCALE, ARM_THICKNESS_SCALE } from "./viewmodel-rig";
 import type { Live } from "./Scene";
-import { RELOAD_SECONDS } from "./rules";
 
 function prepareMesh(o: THREE.Mesh, sleeves: boolean) {
   o.layers.set(1); o.frustumCulled = false;
@@ -28,71 +26,6 @@ function transition(actions: Map<string, THREE.AnimationAction>, previous: strin
   action.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
   action.clampWhenFinished = once;
   action.fadeIn(.08).play();
-}
-
-function Pistol({ live }: { live: Live }) {
-  const target = useMemo(() => new THREE.Vector3(), []);
-  const gltf = useGLTF(pistolAsset.url);
-  const model = useMemo(() => {
-    const clone = SkeletonUtils.clone(gltf.scene);
-    clone.updateMatrixWorld(true);
-    let gun: THREE.Mesh | undefined;
-    clone.traverse(o => {
-      if (!isMesh(o)) return;
-      const originals = Array.isArray(o.material) ? o.material : [o.material];
-      const weapon = originals.some(m => m.name === "Level_1.004");
-      if (weapon) gun = o;
-      else o.visible = false;
-      prepareMesh(o, false);
-    });
-    const mixer = new THREE.AnimationMixer(clone);
-    const actions = new Map(gltf.animations.map(clip => [clip.name, mixer.clipAction(clip)]));
-    actions.get(GUN_CLIPS.idle)?.play(); mixer.update(.01); clone.updateMatrixWorld(true);
-    addGunHands(clone, new THREE.MeshStandardMaterial({ color: colorToken("suit"), roughness: .85 }), new THREE.MeshStandardMaterial({ color: colorToken("metal"), roughness: .72 }));
-    const bounds = new THREE.Box3().setFromObject(gun ?? clone);
-    const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
-    const wrapper = new THREE.Group(), offset = new THREE.Group(); wrapper.add(offset); offset.add(clone);
-    // Keep anatomical arm scale: the pistol is 23cm long, not a doubled 42cm prop.
-    wrapper.scale.setScalar(.25 / Math.max(size.x, size.y, size.z));
-    offset.position.copy(center).negate(); wrapper.rotation.y = Math.PI;
-    wrapper.position.set(.14, -.19, -.48);
-    return { wrapper, mixer, actions };
-  }, [gltf]);
-  const state = useRef({ clip: String(GUN_CLIPS.idle), shot: live.shot ?? 0, inspect: live.inspect ?? 0, once: "", left: 0 });
-  useFrame(({ gl, camera }, delta) => {
-    gl.domElement.parentElement?.setAttribute("data-pistol-ready", "1");
-    if (live.paused) return;
-    const dt = Math.min(delta, .05), nextShot = live.shot ?? 0, nextInspect = live.inspect ?? 0;
-    let restart = false;
-    state.current.left = Math.max(0, state.current.left - dt);
-    if (state.current.shot !== nextShot || state.current.inspect !== nextInspect) {
-      state.current.once = state.current.shot !== nextShot ? GUN_CLIPS.fire : GUN_CLIPS.inspect;
-      state.current.shot = nextShot; state.current.inspect = nextInspect;
-      state.current.left = model.actions.get(state.current.once)?.getClip().duration ?? .55;
-      restart = true;
-    }
-    const reloading = live.session.inv.reloadLeft > 0;
-    const clip = reloading ? GUN_CLIPS.reload : state.current.left > 0 ? state.current.once : locomotionClip(!!(live.controls.forward || live.controls.strafe), live.controls.sprint, !!live.aiming);
-    transition(model.actions, state.current.clip, clip, reloading || state.current.left > 0, restart);
-    if (reloading) {
-      state.current.left = 0;
-      const action = model.actions.get(GUN_CLIPS.reload);
-      if (action) action.timeScale = action.getClip().duration / RELOAD_SECONDS;
-    }
-    state.current.clip = clip;
-    gl.domElement.parentElement?.setAttribute("data-viewmodel-animation", clip);
-    gl.domElement.parentElement?.setAttribute("data-viewmodel-animation-time", String(model.actions.get(clip)?.time ?? 0));
-    const blend = 1 - Math.exp(-dt * 16);
-    const narrow = (camera as THREE.PerspectiveCamera).aspect < .8;
-    target.set(live.aiming ? .025 : narrow ? .055 : .14, live.aiming ? -.1 : -.19, live.aiming ? narrow ? -.5 : -.4 : narrow ? -.64 : -.48);
-    model.wrapper.position.lerp(target, blend);
-    model.mixer.update(dt);
-  });
-  useEffect(() => {
-    model.actions.get(GUN_CLIPS.idle)?.play();
-    return () => { model.mixer.stopAllAction(); };
-  }, [model]);
-  return <primitive object={model.wrapper} />;
 }
 
 function Fists({ live }: { live: Live }) {
@@ -167,27 +100,5 @@ function ViewmodelPass() {
   return null;
 }
 export function Viewmodel({ live }: { live: Live }) {
-  return <><ViewmodelPass />{live.session.inv.gun && !live.unarmed ? <Pistol live={live} /> : <Fists live={live} />}</>;
-}
-
-export function DroppedPistol() {
-  const gltf = useGLTF(pistolAsset.url);
-  const model = useMemo(() => {
-    const clone = SkeletonUtils.clone(gltf.scene), mixer = new THREE.AnimationMixer(clone);
-    mixer.clipAction(gltf.animations.find(c => c.name === GUN_CLIPS.idle) ?? new THREE.AnimationClip("empty", 0, [])).play();
-    mixer.update(.01);
-    let gun: THREE.Mesh | undefined;
-    clone.traverse(o => {
-      if (!isMesh(o)) return;
-      const materials = Array.isArray(o.material) ? o.material : [o.material];
-      o.visible = materials.some(m => m.name === "Level_1.004");
-      if (o.visible) gun = o;
-    });
-    clone.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(gun ?? clone), center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-    const wrapper = new THREE.Group(), offset = new THREE.Group(); wrapper.add(offset); offset.add(clone); offset.position.copy(center).negate();
-    wrapper.scale.setScalar(.25 / Math.max(size.x, size.y, size.z)); wrapper.rotation.z = Math.PI / 2;
-    return wrapper;
-  }, [gltf]);
-  return <primitive object={model} />;
+  return <><ViewmodelPass /><Fists live={live} /></>;
 }

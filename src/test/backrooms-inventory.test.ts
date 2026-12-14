@@ -1,6 +1,5 @@
-import { requireValue } from "@/lib/required-value";
 import { describe, expect, it } from "vitest";
-import { AMMO_PACK, DESK_TOP, createSession, interact, visibleProp, dropPose, reload, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim } from "@/backrooms/rules";
+import { DESK_TOP, createSession, interact, reload, stepReload, shoot, applySnapshot, snapshot, applyClaim, claim } from "@/backrooms/rules";
 import { inVent, VENT_FLOOR } from "@/backrooms/uploaded-map";
 describe("Backrooms physical inventory", () => {
     it("spawns exactly one key in the vent, never on a table", () => {
@@ -13,20 +12,12 @@ describe("Backrooms physical inventory", () => {
             expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(false);
         }
     });
-    it("shows tabletop loot immediately and drawer loot only after opening", () => {
-        const s = createSession(1, 1), d = requireValue(s.desks[0]);
-        const top = s.props.find(p => p.id === "loot-0"), inside = s.props.find(p => p.id === "drawer-loot-0");
-        if (!top || !inside)
-            throw new Error("Missing loot");
-        expect(visibleProp(s, top)).toBe(true);
-        expect(visibleProp(s, inside)).toBe(false);
-        s.body.x = d.x - .75;
-        s.body.z = d.z + 1.7;
-        interact(s);
-        expect(s.opened).toContain("drawer-0");
-        expect(visibleProp(s, inside)).toBe(true);
-        expect(dropPose(s, top).y).toBe(DESK_TOP + .12);
-        expect(dropPose(s, inside)).toEqual({ x: d.x - .75, y: .76, z: d.z + .65 });
+    it("spawns no guns or ammo in any level or drawer", () => {
+        for (let index = 0; index < 8; index++) {
+            const s = createSession(index, 1);
+            expect(s.props.some(p => p.kind === "gun" || p.kind === "ammo")).toBe(false);
+            expect(s.props.some(p => p.id.startsWith("loot-") || p.id.startsWith("drawer-loot-"))).toBe(false);
+        }
     });
     it("rests later-level objectives on desk tops without intersecting the surface", () => {
         const s = createSession(1);
@@ -35,18 +26,14 @@ describe("Backrooms physical inventory", () => {
             expect(s.desks.some(d => d.x === p.x && d.z === p.z)).toBe(true);
         }
     });
-    it("each ammo pickup supplies exactly ten rounds and cannot be collected twice", () => {
-        expect(AMMO_PACK).toBe(10);
-        const s = createSession(1, 0), p = s.props.find(p => p.id === "loot-0");
-        if (!p)
-            throw new Error("Missing loot");
-        s.props = [p];
-        s.body.x = p.x;
-        s.body.z = p.z + .8;
+    it("does not collect legacy weapon props", () => {
+        const s = createSession(1);
+        s.props = [{ id: "old-gun", kind: "gun", x: 7, y: 0, z: 4 }, { id: "old-ammo", kind: "ammo", x: 7, y: 0, z: 4 }];
+        Object.assign(s.body, { x: 7, y: 0, z: 4 });
         interact(s);
-        expect(s.inv.ammo).toBe(10);
-        interact(s);
-        expect(s.inv.ammo).toBe(10);
+        expect(s.inv.gun).toBe(false);
+        expect(s.inv.ammo).toBe(0);
+        expect(s.collected).toEqual([]);
     });
     it("reloading transfers reserve ammo into the magazine only when it finishes", () => {
         const s = createSession();
@@ -67,17 +54,15 @@ describe("Backrooms physical inventory", () => {
         expect(s.inv.loaded).toBe(10);
         expect(s.inv.ammo).toBe(9);
     });
-    it("shares drawer openings and collected loot across snapshots and claims", () => {
+    it("shares drawer openings and collected objectives across snapshots and claims", () => {
         const host = createSession(1, 1), guest = createSession(1, 1);
         host.opened.push("drawer-0");
         applySnapshot(guest, snapshot(host));
-        const p = guest.props.find(p => p.id === "drawer-loot-0");
-        if (!p)
-            throw new Error("Missing loot");
-        expect(visibleProp(guest, p)).toBe(true);
+        expect(guest.opened).toContain("drawer-0");
+        const p = guest.props.find(p => p.kind === "objective");
+        if (!p) throw new Error("Missing objective");
         guest.props = [p];
-        guest.body.x = p.x;
-        guest.body.z = p.z + .6;
+        Object.assign(guest.body, { x: p.x, y: p.y, z: p.z + .6 });
         interact(guest);
         applyClaim(host, claim(guest));
         expect(host.collected).toContain(p.id);

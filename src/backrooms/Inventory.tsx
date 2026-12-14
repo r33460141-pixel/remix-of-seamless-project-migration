@@ -16,7 +16,7 @@ export function InventoryHud({ session: s, slots, selected, onSelect, onSwap, on
     const count = kind ? itemCount(s, kind) : 0;
     const name = kind && count > 0 ? itemName(s, kind) : "Empty";
     return <Button key={index} variant="ghost" aria-label={`${name} · slot ${index % HOTBAR_SIZE + 1}`}
-      title={kind && count > 0 ? `${name}${kind === "gun" ? ` · ${s.inv.loaded} / ${s.inv.ammo}` : count > 1 ? ` · ${count}` : ""}` : "Empty slot"}
+      title={kind && count > 0 ? `${name}${count > 1 ? ` · ${count}` : ""}` : "Empty slot"}
       aria-pressed={index === selected} className={`br-slot ${index === selected ? "br-slot-selected" : ""}`}
       draggable={draggable && count > 0}
       onDragStart={(e) => { dragged.current = index; e.dataTransfer.setData("text/plain", String(index)); }}
@@ -24,7 +24,7 @@ export function InventoryHud({ session: s, slots, selected, onSelect, onSwap, on
       onDrop={(e) => { e.preventDefault(); if (dragged.current !== null) onSwap(dragged.current, index); dragged.current = null; }}
       onClick={() => { if (index < HOTBAR_SIZE) onSelect(index); }}>
       {kind && count > 0 && <ItemArtwork kind={kind} />}
-      {!open && kind && count > 0 && kind !== "fists" && <span className="br-stack">{kind === "gun" ? s.inv.loaded : count}</span>}
+      {!open && kind && count > 0 && kind !== "fists" && <span className="br-stack">{count}</span>}
     </Button>;
   };
   return <>

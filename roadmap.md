@@ -5,7 +5,8 @@
 - [x] Generate and verify both home images; optimize and upload eight supplied models with animation clips preserved.
 - [x] Verify map/fists/pistol rendering, fists punch/inspect, pistol inspect/fire/reload, and hazmat/Clark animation playback; 134 tests passed.
 - [x] Add configurable five-minute-increment limits and five evenly timed phases numbered 1–5; validate custom limits and synchronize host settings.
-- [ ] Exact original key and locker appearances wait for their model files from the owner.
+- [x] Use the supplied original key model.
+- [ ] Exact original locker appearance waits for its model file from the owner.
 - [ ] Publication and real-device sound, feel and frame-rate checks wait for the owner.
 
 - [x] Add five-second player-shot stun and red screen; verify host-to-guest and guest-to-host hits, blocked movement, recovery, and 147 passing tests.
@@ -13,5 +14,7 @@
 - [x] Move the ladder room above the roof, spawn only one vent key, and finish only when opening the locked pitfall door; 156 tests and preview escape-sequence checks passed.
 
 # Current request
-- [ ] Remake both mode images, with a horizontal End portal for Classic and supplied-model references for Backrooms.
-- [ ] Remove gun and ammo pickups, inventory entries, rendering, and controls from playable Backrooms; verify tests and preview.
+- [x] Remake both mode images, with a horizontal End portal for Classic and supplied-model references for Backrooms.
+- [x] Remove gun and ammo pickups, inventory entries, rendering, and controls from playable Backrooms; verify tests and preview.
+
+- [x] Recommend device playtesting before publishing the remixed project.
